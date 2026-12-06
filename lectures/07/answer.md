@@ -72,11 +72,95 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
-- やったこと：
+- どこまで進んだか：基礎
+- やったこと：動作・公開範囲・構成・月額試算
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
+```text
+動作
+時刻：2026-12-06T09:49:56.294000+00:00
+モデル：us.amazon.nova-lite-v1:0
+実行時間：Duration: 2542.68 ms     Billed Duration: 2913 ms        Memory Size: 128 MB     Max Memory Used: 90 MB  Init Duration: 370.02 ms
+トークン数："inputTokens": 2, "outputTokens": 30, "totalTokens": 32
+
+
+公開範囲
+・画面の URL（CloudFront）：URL を知っていれば誰でも開ける（国による制限なし）
+・API：URL には誰でもアクセスできるが、チャット（POST /chat）は Cognito でログインした利用者だけが使える。トークンがないと 401
+・サインアップ：terraform.tfvars の allowed_emails のアドレスだけ、Terraform（管理者）がユーザーを作る
+・ログインしないとできないこと：チャット（画面のファイルは誰でも読めるが、質問を送れない）
+
+
+構成（terraform state list の結果を、「演習で作るアプリ」の表の役割ごとに分けたもの。管理するリソースは 36 個）
+
+画面の配信（CDN／Amazon CloudFront）
+・aws_cloudfront_distribution.website
+・aws_cloudfront_origin_access_control.website（CloudFront から S3 を署名付きで読むための設定）
+
+画面ファイルの保存（Amazon S3）
+・aws_s3_bucket.website
+・aws_s3_bucket_public_access_block.website（バケットを直接公開しない）
+・aws_s3_bucket_policy.website（CloudFront からの読み取りだけを許可）
+・aws_s3_bucket_cors_configuration.website
+・aws_s3_object.index_html
+・aws_s3_object.config_js
+・aws_s3_object.frontend["assets/index-CcxwEGk7.css"]
+・aws_s3_object.frontend["assets/index-Y9S7VBKr.js"]
+
+利用者の認証（Amazon Cognito）
+・aws_cognito_user_pool.chatbot
+・aws_cognito_user_pool_client.chatbot
+・aws_cognito_user.allowed[0]（allowed_emails に書いたユーザー）
+
+API の入口（Amazon API Gateway）
+・aws_api_gateway_rest_api.chatbot
+・aws_api_gateway_resource.chat（/chat）
+・aws_api_gateway_authorizer.cognito（Cognito のトークンを検証）
+・aws_api_gateway_method.chat_post／aws_api_gateway_integration.chat_post（POST /chat → Lambda）
+・aws_api_gateway_method.options["chat"]／["root"]
+・aws_api_gateway_integration.options["chat"]／["root"]
+・aws_api_gateway_method_response.options["chat"]／["root"]
+・aws_api_gateway_integration_response.options["chat"]／["root"]（ここまでの OPTIONS 4 種は CORS のプリフライト）
+・aws_api_gateway_gateway_response.cors["DEFAULT_4XX"]／["DEFAULT_5XX"]（エラー時にも CORS ヘッダーを付ける）
+・aws_api_gateway_deployment.chatbot
+・aws_api_gateway_stage.prod
+
+アプリの処理（AWS Lambda）
+・aws_lambda_function.chat
+・aws_iam_role.chat_lambda（Lambda の実行ロール）
+・aws_lambda_permission.api_gateway（API Gateway から Lambda を呼び出す許可）
+
+回答の生成（Amazon Bedrock／Amazon Nova Lite）
+・aws_iam_role_policy.chat_lambda_bedrock（bedrock:InvokeModel などの権限と、共有の Bedrock のロールを引き受ける権限）
+・モデル ID は aws_lambda_function.chat の環境変数 MODEL_ID（us.amazon.nova-lite-v1:0）で渡す
+・Bedrock 自体は Terraform のリソースとしては作らない
+
+ログ（Amazon CloudWatch Logs）
+・aws_cloudwatch_log_group.chat_lambda（保持期間 7 日）
+・aws_iam_role_policy_attachment.chat_lambda_basic（Lambda がログを書き込む権限）
+
+参照のみ（data。リソースは作らない）
+・data.archive_file.chat_lambda（lambda/ を zip にまとめる）
+・data.aws_caller_identity.current、data.aws_region.current
+・data.aws_cloudfront_cache_policy.caching_optimized、data.aws_cloudfront_response_headers_policy.security_headers
+・data.aws_iam_policy_document.chat_lambda_bedrock／lambda_assume_role／website_bucket
+
+月額試算
+・前提：利用者 100 人 × 1 日 10 回 × 20 日 = 月 20,000 回
+・モデル：us.amazon.nova-lite-v1:0（Amazon Nova Lite、us-east-1、Standard Tier）
+・単価：入力 USD 0.06 / 100 万トークン、出力 USD 0.24 / 100 万トークン（Amazon Bedrock の料金ページ）
+・1 回あたりのトークン数（STEP 5 のログの usage）：入力 2、出力 30
+
+・計算：入力 20,000 × 2 = 40,000 トークン → USD 0.0024、出力 20,000 × 30 = 600,000 トークン → USD 0.144
+・推論の月額：約 USD 0.15
+・ログの値は短い挨拶 1 回分なので、会話を続けた場合として入力 500・出力 300 トークン／回と仮定すると、USD 0.60 + USD 1.44 = 約 USD 2.04
+```
+
 - AI ツールを使った箇所と、自分で確かめた範囲：
+Claude Code で、Terraform のファイルから公開範囲・構成の整理、月額試算の計算の下書きを作成。
+自分で確かめたこと：terraform state list を実行して一覧と 36 個であることを確認、Bedrock の料金ページで Nova Lite の単価（0.06／0.24 USD）を確認、ログのトークン数・モデルを確認。
 - 気づき・疑問：
+今回は入力トークンが少なく、短文のやり取りで計算していますが、長い文章が来る時は容易に考えられるので、
+その際にどのくらいの入出力トークンになるのかは気になっています。
 
 ### 実装 の記録
 
